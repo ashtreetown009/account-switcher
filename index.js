@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.0)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.1)
      *
      * - "Switch account" menu using Discord's own multi-account code
      * - "Add or manage accounts" button (opens Discord's Manage Accounts screen)
@@ -16,7 +16,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.3.0";
+    var VERSION = "0.3.1";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -55,7 +55,7 @@
     var DURATION = { drop: 2800, ripple: 2800, pop: 2200, burst: 2600, pulse: 3000 };
 
     var unpatches = [];
-    var SHEET = { candidates: 0, patched: 0, hit: false };
+    var SHEET = { candidates: 0, patched: 0, hit: false, via: "", sawTarget: false };
 
     // ================================================================
     // Helpers
@@ -244,7 +244,8 @@
     }
 
     function sheetState() {
-        if (SHEET.hit) return "row added";
+        if (SHEET.hit) return "row added" + (SHEET.via ? " via " + SHEET.via : "");
+        if (SHEET.sawTarget) return "found the row but could not add ours";
         if (SHEET.patched) return "ready, open the status sheet";
         return "no matching modules";
     }
@@ -536,6 +537,37 @@
         });
     }
 
+    // Hooks the design system's TableRow, so it works whichever sheet shows the row
+    function patchTableRow() {
+        var ds = propsAll("TableRow", "TableRowGroup");
+        if (!ds) return false;
+        var Row = ds.TableRow;
+        function wrap(args, res) {
+            try {
+                var p = args && args[0];
+                if (!p || typeof p.label !== "string" || TARGET_LABELS.indexOf(p.label) === -1) return;
+                SHEET.sawTarget = true;
+                var extra = {};
+                Object.keys(p).forEach(function (k) { extra[k] = p[k]; });
+                extra.key = ROW_KEY;
+                extra.label = "Switch account";
+                extra.onPress = function () { openMenu(); };
+                extra.icon = undefined;
+                extra.trailing = undefined;
+                extra.subLabel = undefined;
+                SHEET.hit = true;
+                SHEET.via = "TableRow";
+                return h(React.Fragment, null, res, h(ds.TableRow, extra));
+            } catch (e) { }
+        }
+        if (typeof Row === "function") unpatches.push(patcher.after("TableRow", ds, wrap));
+        else if (Row && typeof Row === "object" && typeof Row.type === "function") unpatches.push(patcher.after("type", Row, wrap));
+        else if (Row && typeof Row === "object" && typeof Row.render === "function") unpatches.push(patcher.after("render", Row, wrap));
+        else return false;
+        SHEET.patched++;
+        return true;
+    }
+
     // ================================================================
     // UI
     // ================================================================
@@ -634,7 +666,7 @@
                     h(Btn, {
                         label: "Scan modules", kind: "ghost", style: { flex: 1 },
                         onPress: function () {
-                            scanSt[1](scanModules(SCAN_FILE, 40).concat(["", "status modules:"], scanModules(STATUS_FILE, 60)));
+                            scanSt[1](scanModules(SCAN_FILE, 40).concat(["", "status modules:"], scanModules(STATUS_FILE, 120)));
                         },
                     }),
                     h(Btn, {
@@ -685,7 +717,11 @@
                 log.warn(NAME + ": slash command failed", e);
             }
 
-            try { patchStatusSheet(); } catch (e) { log.warn(NAME + ": status sheet patch failed", e); }
+            var rowOk = false;
+            try { rowOk = patchTableRow(); } catch (e) { log.warn(NAME + ": TableRow patch failed", e); }
+            if (!rowOk) {
+                try { patchStatusSheet(); } catch (e) { log.warn(NAME + ": status sheet patch failed", e); }
+            }
 
             watchTick();
             timer = setInterval(watchTick, 1500);
