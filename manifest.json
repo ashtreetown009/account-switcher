@@ -3,7 +3,7 @@
   "description": "Adds a Switch account menu (/switch-account or plugin settings) that uses Discord's own multi-account switching. Experimental.",
   "authors": [
     {
-      "name": "YourName",
+      "name": "Azazel/Ashtreetown",
       "id": "0"
     }
   ],
