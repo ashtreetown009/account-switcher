@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.1.0)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.2.0)
      *
      * Adds a "Switch account" menu that calls Discord's own multi-account code.
      * It never reads, stores or sends tokens: it only hands an account id to
@@ -15,7 +15,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.1.0";
+    var VERSION = "0.2.0";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -161,6 +161,44 @@
         return out;
     }
 
+    // Finds a Discord module by the end of its file path and returns its exports
+    function moduleByPath(suffix) {
+        var mods = metro.modules || {};
+        var keys = Object.keys(mods);
+        for (var i = 0; i < keys.length; i++) {
+            var m = mods[keys[i]];
+            var fp = m && m.__filePath;
+            if (typeof fp === "string" && fp.slice(-suffix.length) === suffix) {
+                try { return m.publicModule && m.publicModule.exports; } catch (e) { return null; }
+            }
+        }
+        return null;
+    }
+
+    // Discord's own "Manage Accounts" screen (where accounts are added)
+    function findManageOpener() {
+        var ex = moduleByPath("multi_account/native/openManageAccountsModal.tsx");
+        var fn = ex && (typeof ex === "function" ? ex : ex.default);
+        return typeof fn === "function" ? fn : null;
+    }
+
+    function openManage() {
+        var fn = findManageOpener();
+        if (!fn) { toast("Manage Accounts screen not found. Open Status."); return; }
+        try {
+            fn();
+        } catch (e1) {
+            try {
+                var consts = moduleByPath("multi_account/Constants.tsx");
+                var locs = consts && consts.MultiAccountSwitchLocation;
+                var first = locs && typeof locs === "object" ? locs[Object.keys(locs)[0]] : undefined;
+                fn(first);
+            } catch (e2) {
+                toast("Could not open Manage Accounts: " + errText(e2));
+            }
+        }
+    }
+
     function buildReport(scan) {
         var res = listAccounts();
         var sw = findSwitch();
@@ -169,6 +207,7 @@
             "account store: " + (res.storeName || "NOT FOUND") + (res.getter ? " via " + res.getter + "()" : ""),
             "accounts found: " + res.accounts.length,
             "switch function: " + (sw ? sw.name : "NOT FOUND"),
+            "manage accounts screen: " + (findManageOpener() ? "found" : "NOT FOUND"),
             "current user id set: " + (currentId() ? "yes" : "no"),
         ];
         if (scan && scan.length) { lines.push("", "module scan:"); lines = lines.concat(scan); }
@@ -222,7 +261,7 @@
             h(Card, null,
                 h(Label, null, "Accounts (" + res.accounts.length + ")"),
                 res.accounts.length === 0
-                    ? h(Text, { style: { color: C.muted } }, "No accounts found. Add a second account in Discord first (Settings > Accounts), then reopen this menu. If you already did, open Status below.")
+                    ? h(Text, { style: { color: C.muted } }, "No accounts found. Tap the Add or manage accounts button below to add your second account, then reopen this menu.")
                     : res.accounts.map(function (a, i) {
                         var on = a.id === me;
                         return h(View, { key: a.id, style: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: C.line } },
@@ -231,13 +270,15 @@
                                 h(Text, { style: { color: C.faint, fontSize: 12 } }, "id ..." + a.id.slice(-4))),
                             on ? h(Text, { style: { color: C.green, fontWeight: "800", fontSize: 12 } }, "CURRENT")
                                 : h(Btn, { label: "Switch", onPress: function () { switchTo(a); } }));
-                    })),
+                    }),
+                h(Btn, { label: "Add or manage accounts", kind: "ghost", style: { marginTop: 10 }, onPress: openManage })),
 
             h(Card, null,
                 h(Label, null, "Status"),
                 h(Row, { ok: !!res.storeName, text: "Account store: " + (res.storeName || "not found") }),
                 h(Row, { ok: res.accounts.length > 0, text: "Accounts found: " + res.accounts.length }),
                 h(Row, { ok: !!sw, text: "Switch function: " + (sw ? sw.name : "not found") }),
+                h(Row, { ok: !!findManageOpener(), text: "Manage Accounts screen: " + (findManageOpener() ? "found" : "not found") }),
                 h(View, { style: { flexDirection: "row", marginTop: 10 } },
                     h(Btn, { label: "Scan modules", kind: "ghost", style: { flex: 1 }, onPress: function () { scanSt[1](scanModules()); tick[1](tick[0] + 1); } }),
                     h(Btn, {
