@@ -5,7 +5,7 @@ It never reads, stores or sends tokens.
 
 ## Install
 1. In Endcord open **Settings > Endcord > Plugins** and tap **+**.
-2. Paste: `https://raw.githubusercontent.com/YOUR_GITHUB_NAME/YOUR_REPO/main/`
+2. Paste: `https://github.com/ashtreetown009/account-switcher/main/`
 3. Enable the plugin and reload Endcord.
 4. Type `/switch-account` in any chat, or open the plugin's Settings.
 
