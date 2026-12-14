@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.4)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.5)
      *
      * - "Switch account" menu using Discord's own multi-account code
      * - "Add or manage accounts" button (opens Discord's Manage Accounts screen)
@@ -16,7 +16,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.3.4";
+    var VERSION = "0.3.5";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -548,12 +548,51 @@
         return React.createElement(React.Fragment, null, res, React.createElement(type, extra));
     }
 
+    // Our own "Switch account" card, built from Discord's design components
+    function sheetRow() {
+        var ds = propsAll("TableRow", "TableRowGroup");
+        if (!ds || !ds.TableRow || !ds.TableRowGroup) return null;
+        return React.createElement(ds.TableRowGroup, { key: ROW_KEY },
+            React.createElement(ds.TableRow, { label: "Switch account", arrow: true, onPress: function () { openMenu(); } }));
+    }
+
+    // The Change Online Status sheet has a group titled "Online Status".
+    // When the element that holds that group is created, add our card after its last child.
+    function appendToSheet(res) {
+        var kids = res.props.children;
+        if (!kids || typeof kids !== "object") return null;
+        var list = [];
+        (function flat(x, d) {
+            if (list.length > 60 || d > 3) return;
+            if (Array.isArray(x)) x.forEach(function (y) { flat(y, d + 1); });
+            else if (x !== null && x !== undefined && x !== false && x !== true) list.push(x);
+        })(kids, 0);
+        var found = false;
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i];
+            if (!c || typeof c !== "object") continue;
+            if (c.key === ROW_KEY) return null;
+            if (c.props && c.props.title === "Online Status") found = true;
+        }
+        if (!found) return null;
+        var row = sheetRow();
+        if (!row) { noteRaw("sheet found, but no TableRow to copy"); return null; }
+        SHEET.hit = true;
+        SHEET.via = "sheet body";
+        noteRaw("sheet body found (" + list.length + " children)");
+        return React.cloneElement.apply(React, [res, undefined].concat(list, [row]));
+    }
+
     // Experimental: looks at every element that gets created (opt-in, needs a reload)
     function patchDeep() {
         function wrap(args, res) {
             try {
                 var type = args && args[0];
                 var p = args && args[1];
+                if (res && res.props && res.key !== ROW_KEY && res.props.children) {
+                    var appended = appendToSheet(res);
+                    if (appended) return appended;
+                }
                 if (typeof args[2] === "string" && TARGET_RE.test(args[2])) noteRaw("child:" + args[2].trim());
                 if (!p || typeof p !== "object") return;
                 noteLabel(p, "el");
