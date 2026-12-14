@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.2)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.3)
      *
      * - "Switch account" menu using Discord's own multi-account code
      * - "Add or manage accounts" button (opens Discord's Manage Accounts screen)
@@ -16,7 +16,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.3.2";
+    var VERSION = "0.3.3";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -54,7 +54,7 @@
     var DURATION = { drop: 2800, ripple: 2800, pop: 2200, burst: 2600, pulse: 3000 };
 
     var unpatches = [];
-    var SHEET = { candidates: 0, patched: 0, hit: false, via: "", sawTarget: false, table: "not tried", labels: [] };
+    var SHEET = { candidates: 0, patched: 0, hit: false, via: "", sawTarget: false, table: "not tried", labels: [], calls: 0, deep: "off" };
 
     // ================================================================
     // Helpers
@@ -259,7 +259,8 @@
             "switch function: " + (sw ? sw.name : "NOT FOUND"),
             "manage accounts screen: " + (findManageOpener() ? "found" : "NOT FOUND"),
             "status sheet row: " + sheetState() + " (" + SHEET.patched + " hooks in " + SHEET.candidates + " status modules)",
-            "table row hook: " + SHEET.table,
+            "table row hook: " + SHEET.table + " (rows rendered: " + SHEET.calls + ")",
+            "deep hook: " + SHEET.deep,
             "rows seen: " + (SHEET.labels.length ? SHEET.labels.join(" | ") : "none yet"),
             "animations: " + (animOn() ? animKind() : "off"),
             "current user id set: " + (currentId() ? "yes" : "no"),
@@ -525,6 +526,49 @@
         });
     }
 
+    function deepOn() {
+        try { return S.deepHook === true; } catch (e) { return false; }
+    }
+
+    // Builds "<original row> + <our Switch account row>" as one fragment
+    function siblingFor(type, p, res, via) {
+        var extra = {};
+        Object.keys(p).forEach(function (k) { extra[k] = p[k]; });
+        extra.key = ROW_KEY;
+        extra.label = "Switch account";
+        extra.onPress = function () { openMenu(); };
+        extra.icon = undefined;
+        extra.trailing = undefined;
+        extra.subLabel = undefined;
+        SHEET.hit = true;
+        SHEET.via = via;
+        return React.createElement(React.Fragment, null, res, React.createElement(type, extra));
+    }
+
+    // Experimental: looks at every element that gets created (opt-in, needs a reload)
+    function patchDeep() {
+        function wrap(args, res) {
+            try {
+                var type = args && args[0];
+                var p = args && args[1];
+                if (!p || typeof p !== "object" || typeof p.label !== "string") return;
+                noteLabel(p, "el");
+                if (TARGET_LABELS.indexOf(p.label) === -1 || !type || typeof type === "string") return;
+                SHEET.sawTarget = true;
+                return siblingFor(type, p, res, "createElement");
+            } catch (e) { }
+        }
+        var n = 0;
+        unpatches.push(patcher.after("createElement", React, wrap));
+        n++;
+        var rt = propsAll("jsx", "jsxs");
+        if (rt) {
+            if (typeof rt.jsx === "function") { unpatches.push(patcher.after("jsx", rt, wrap)); n++; }
+            if (typeof rt.jsxs === "function") { unpatches.push(patcher.after("jsxs", rt, wrap)); n++; }
+        }
+        SHEET.deep = "on (" + n + " hooks)";
+    }
+
     function noteLabel(p, tag) {
         var l = p && typeof p.label === "string" ? p.label : null;
         if (!l) return;
@@ -546,19 +590,11 @@
             try {
                 var p = args && args[0];
                 noteLabel(p, "row");
+                SHEET.calls++;
                 if (!p || typeof p.label !== "string" || TARGET_LABELS.indexOf(p.label) === -1) return;
                 SHEET.sawTarget = true;
-                var extra = {};
-                Object.keys(p).forEach(function (k) { extra[k] = p[k]; });
-                extra.key = ROW_KEY;
-                extra.label = "Switch account";
-                extra.onPress = function () { openMenu(); };
-                extra.icon = undefined;
-                extra.trailing = undefined;
-                extra.subLabel = undefined;
-                SHEET.hit = true;
-                SHEET.via = "TableRow";
-                return h(React.Fragment, null, res, h(ds.TableRow, extra));
+                if (SHEET.deep.indexOf("on") === 0) return;
+                return siblingFor(ds.TableRow, p, res, "TableRow");
             } catch (e) { }
         }
         if (typeof Row === "function") { unpatches.push(patcher.after("TableRow", ds, wrap)); SHEET.table = "hooked (function)"; }
@@ -667,7 +703,15 @@
                 h(Row, { ok: !!findManageOpener(), text: "Manage Accounts screen: " + (findManageOpener() ? "found" : "not found") }),
                 h(Row, { ok: SHEET.hit, text: "Status sheet row: " + sheetState() }),
                 h(Text, { style: { color: C.faint, fontSize: 11, marginLeft: 20, marginBottom: 4 } },
-                    "Table row hook: " + SHEET.table + (SHEET.labels.length ? " | seen: " + SHEET.labels.slice(-8).join(", ") : "")),
+                    "Table row hook: " + SHEET.table + " | rows rendered: " + SHEET.calls + " | deep hook: " + SHEET.deep + (SHEET.labels.length ? " | seen: " + SHEET.labels.slice(-8).join(", ") : "")),
+                h(View, { style: { flexDirection: "row", alignItems: "center", marginTop: 8 } },
+                    h(View, { style: { flex: 1, paddingRight: 10 } },
+                        h(Text, { style: { color: C.text, fontSize: 14, fontWeight: "600" } }, "Experimental: deep row search"),
+                        h(Text, { style: { color: C.faint, fontSize: 11, marginTop: 2 } }, "Finds the status sheet row anywhere. Reload Endcord after changing. Turn off if anything acts strange.")),
+                    h(Switch, {
+                        value: deepOn(), trackColor: { true: C.brand, false: C.neutral }, thumbColor: "#fff",
+                        onValueChange: function (v) { try { S.deepHook = !!v; } catch (e) { } toast("Reload Endcord to apply"); refresh(); },
+                    })),
                 h(View, { style: { flexDirection: "row", marginTop: 10 } },
                     h(Btn, {
                         label: "Scan modules", kind: "ghost", style: { flex: 1 },
@@ -723,6 +767,9 @@
                 log.warn(NAME + ": slash command failed", e);
             }
 
+            if (deepOn()) {
+                try { patchDeep(); } catch (e) { SHEET.deep = "failed: " + errText(e); }
+            }
             var rowOk = false;
             try { rowOk = patchTableRow(); } catch (e) { log.warn(NAME + ": TableRow patch failed", e); }
             if (!rowOk) {
