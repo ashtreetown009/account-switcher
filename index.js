@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.3)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.4)
      *
      * - "Switch account" menu using Discord's own multi-account code
      * - "Add or manage accounts" button (opens Discord's Manage Accounts screen)
@@ -16,7 +16,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.3.3";
+    var VERSION = "0.3.4";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -42,6 +42,9 @@
     var SCAN_FILE = /multi_?accounts?|account_?switch|switch_?account|login_?accounts?/i;
     var STATUS_FILE = /status/i;
     var TARGET_LABELS = ["Set a custom status", "Set a Custom Status", "Set Custom Status"];
+    var TARGET_RE = /^\s*set (a )?custom status\s*$/i;
+    var PROP_KEYS = ["label", "text", "title", "children"];
+    var NOTE_RE = /status|online|idle|disturb|invisible|account|custom/i;
     var ROW_KEY = "acct-switch-row";
 
     var ANIMS = [
@@ -531,11 +534,11 @@
     }
 
     // Builds "<original row> + <our Switch account row>" as one fragment
-    function siblingFor(type, p, res, via) {
+    function siblingFor(type, p, res, via, key) {
         var extra = {};
         Object.keys(p).forEach(function (k) { extra[k] = p[k]; });
         extra.key = ROW_KEY;
-        extra.label = "Switch account";
+        extra[key || "label"] = "Switch account";
         extra.onPress = function () { openMenu(); };
         extra.icon = undefined;
         extra.trailing = undefined;
@@ -551,11 +554,14 @@
             try {
                 var type = args && args[0];
                 var p = args && args[1];
-                if (!p || typeof p !== "object" || typeof p.label !== "string") return;
+                if (typeof args[2] === "string" && TARGET_RE.test(args[2])) noteRaw("child:" + args[2].trim());
+                if (!p || typeof p !== "object") return;
                 noteLabel(p, "el");
-                if (TARGET_LABELS.indexOf(p.label) === -1 || !type || typeof type === "string") return;
+                var key = targetKey(p);
+                if (!key || !type || typeof type === "string") return;
+                if (key === "children" && typeof p.onPress !== "function") { noteRaw("textnode only (not a pressable row)"); return; }
                 SHEET.sawTarget = true;
-                return siblingFor(type, p, res, "createElement");
+                return siblingFor(type, p, res, "createElement", key);
             } catch (e) { }
         }
         var n = 0;
@@ -569,11 +575,26 @@
         SHEET.deep = "on (" + n + " hooks)";
     }
 
+    // Which prop of this element holds the "Set a custom status" text ("" if none)
+    function targetKey(p) {
+        if (!p || typeof p !== "object") return "";
+        for (var i = 0; i < PROP_KEYS.length; i++) {
+            var v = p[PROP_KEYS[i]];
+            if (typeof v === "string" && TARGET_RE.test(v)) return PROP_KEYS[i];
+        }
+        return "";
+    }
+
+    function noteRaw(k) {
+        if (SHEET.labels.indexOf(k) === -1 && SHEET.labels.length < 60) SHEET.labels.push(k);
+    }
+
     function noteLabel(p, tag) {
-        var l = p && typeof p.label === "string" ? p.label : null;
-        if (!l) return;
-        var k = tag + ":" + l;
-        if (SHEET.labels.indexOf(k) === -1 && SHEET.labels.length < 40) SHEET.labels.push(k);
+        if (!p || typeof p !== "object") return;
+        for (var i = 0; i < PROP_KEYS.length; i++) {
+            var v = p[PROP_KEYS[i]];
+            if (typeof v === "string" && v.length < 60 && NOTE_RE.test(v)) noteRaw(tag + ":" + PROP_KEYS[i] + "=" + v);
+        }
     }
 
     // Hooks the design system's TableRow, so it works whichever sheet shows the row
@@ -591,10 +612,10 @@
                 var p = args && args[0];
                 noteLabel(p, "row");
                 SHEET.calls++;
-                if (!p || typeof p.label !== "string" || TARGET_LABELS.indexOf(p.label) === -1) return;
+                if (!p || targetKey(p) !== "label") return;
                 SHEET.sawTarget = true;
                 if (SHEET.deep.indexOf("on") === 0) return;
-                return siblingFor(ds.TableRow, p, res, "TableRow");
+                return siblingFor(ds.TableRow, p, res, "TableRow", "label");
             } catch (e) { }
         }
         if (typeof Row === "function") { unpatches.push(patcher.after("TableRow", ds, wrap)); SHEET.table = "hooked (function)"; }
