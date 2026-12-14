@@ -2,7 +2,7 @@
     "use strict";
 
     /*
-     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.1)
+     * Account Switcher for Endcord (EXPERIMENTAL, v0.3.2)
      *
      * - "Switch account" menu using Discord's own multi-account code
      * - "Add or manage accounts" button (opens Discord's Manage Accounts screen)
@@ -16,7 +16,7 @@
      */
 
     var NAME = "Account Switcher";
-    var VERSION = "0.3.1";
+    var VERSION = "0.3.2";
 
     var vd = vendetta;
     var metro = vd.metro;
@@ -43,7 +43,6 @@
     var STATUS_FILE = /status/i;
     var TARGET_LABELS = ["Set a custom status", "Set a Custom Status", "Set Custom Status"];
     var ROW_KEY = "acct-switch-row";
-    var ANIM_KEY = "account-switcher-anim";
 
     var ANIMS = [
         { value: "drop", label: "Drop" },
@@ -55,7 +54,7 @@
     var DURATION = { drop: 2800, ripple: 2800, pop: 2200, burst: 2600, pulse: 3000 };
 
     var unpatches = [];
-    var SHEET = { candidates: 0, patched: 0, hit: false, via: "", sawTarget: false };
+    var SHEET = { candidates: 0, patched: 0, hit: false, via: "", sawTarget: false, table: "not tried", labels: [] };
 
     // ================================================================
     // Helpers
@@ -260,6 +259,8 @@
             "switch function: " + (sw ? sw.name : "NOT FOUND"),
             "manage accounts screen: " + (findManageOpener() ? "found" : "NOT FOUND"),
             "status sheet row: " + sheetState() + " (" + SHEET.patched + " hooks in " + SHEET.candidates + " status modules)",
+            "table row hook: " + SHEET.table,
+            "rows seen: " + (SHEET.labels.length ? SHEET.labels.join(" | ") : "none yet"),
             "animations: " + (animOn() ? animKind() : "off"),
             "current user id set: " + (currentId() ? "yes" : "no"),
         ];
@@ -287,7 +288,7 @@
 
     function dot(t, i, total) {
         var ang = (i / total) * Math.PI * 2;
-        var dx = Math.cos(ang) * 150, dy = Math.sin(ang) * 150;
+        var dx = Math.cos(ang) * 105, dy = Math.sin(ang) * 105;
         return h(Animated.View, {
             key: "dot" + i, pointerEvents: "none",
             style: {
@@ -323,16 +324,16 @@
         var avStyle;
 
         if (kind === "drop") {
-            [0.3, 0.42, 0.54].forEach(function (s) { kids.push(ring(t, s, 3.4, C.brand)); });
+            [0.3, 0.42, 0.54].forEach(function (s) { kids.push(ring(t, s, 2.2, C.brand)); });
             avStyle = {
                 opacity: t.interpolate({ inputRange: [0, 0.05], outputRange: [0, 1], extrapolate: "clamp" }),
                 transform: [
-                    { translateY: t.interpolate({ inputRange: [0, 0.3, 0.4, 0.48, 0.54, 0.6, 1], outputRange: [-380, 0, -34, 0, -10, 0, 0] }) },
+                    { translateY: t.interpolate({ inputRange: [0, 0.3, 0.4, 0.48, 0.54, 0.6, 1], outputRange: [-190, 0, -30, 0, -9, 0, 0] }) },
                     { scale: t.interpolate({ inputRange: [0, 0.3, 0.34, 0.42, 1], outputRange: [1, 1, 0.86, 1, 1] }) },
                 ],
             };
         } else if (kind === "ripple") {
-            [0.05, 0.2, 0.35].forEach(function (s) { kids.push(ring(t, s, 3.4, C.brand)); });
+            [0.05, 0.2, 0.35].forEach(function (s) { kids.push(ring(t, s, 2.2, C.brand)); });
             avStyle = {
                 opacity: t.interpolate({ inputRange: [0, 0.1], outputRange: [0, 1], extrapolate: "clamp" }),
                 transform: [{ scale: t.interpolate({ inputRange: [0, 0.15, 0.28, 1], outputRange: [0.2, 1.12, 1, 1] }) }],
@@ -344,7 +345,7 @@
                 transform: [{ scale: t.interpolate({ inputRange: [0, 0.12, 0.22, 0.3, 1], outputRange: [0, 1.3, 0.9, 1, 1] }) }],
             };
         } else if (kind === "pulse") {
-            [0.1, 0.3, 0.5].forEach(function (s) { kids.push(ring(t, s, 2.6, C.green)); });
+            [0.1, 0.3, 0.5].forEach(function (s) { kids.push(ring(t, s, 2.0, C.green)); });
             avStyle = {
                 opacity: t.interpolate({ inputRange: [0, 0.08], outputRange: [0, 1], extrapolate: "clamp" }),
                 transform: [{ scale: t.interpolate({ inputRange: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 1], outputRange: [0.3, 1, 1.08, 1, 1.08, 1, 1] }) }],
@@ -370,50 +371,37 @@
 
         return h(Animated.View, {
             style: {
-                width: 320, height: 380, alignItems: "center", justifyContent: "center",
+                width: 280, height: 300, alignItems: "center", justifyContent: "center",
                 opacity: t.interpolate({ inputRange: [0, 0.03, 0.9, 1], outputRange: [0, 1, 1, 0] }),
             },
         }, kids);
     }
 
-    function Overlay(p) {
-        return h(RN.Modal, { transparent: true, visible: true, animationType: "fade", statusBarTranslucent: true, onRequestClose: p.onDone },
-            h(Pressable, { onPress: p.onDone, style: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" } },
-                h(AnimView, p)));
-    }
-
     var playing = false;
 
-    // opts: { user, title, kind, force }
+    // Plays inside a normal dialog (always has a Nice button, can never get stuck)
+    // opts: { user, title, kind }
     function playAnimation(opts) {
         opts = opts || {};
-        if (!opts.force && !animOn()) return;
-        if (playing) return;
+        if (!animOn() || playing) return;
         var kind = opts.kind || animKind();
         playing = true;
-        var alerts = propsAll("openAlert", "dismissAlert");
         var finished = false;
         function done() {
             if (finished) return;
             finished = true;
             playing = false;
-            try { if (alerts) alerts.dismissAlert(ANIM_KEY); } catch (e) { }
         }
-        var anim = {
-            kind: kind, uri: avatarOf(opts.user), name: nameOf(opts.user),
-            title: opts.title || "", onDone: done,
-        };
         try {
-            if (alerts && typeof alerts.openAlert === "function") {
-                alerts.openAlert(ANIM_KEY, h(Overlay, anim));
-            } else {
-                vd.ui.alerts.showConfirmationAlert({
-                    title: NAME,
-                    content: h(AnimView, anim),
-                    confirmText: "Nice",
-                    onConfirm: function () { done(); },
-                });
-            }
+            vd.ui.alerts.showConfirmationAlert({
+                title: NAME,
+                content: h(AnimView, {
+                    kind: kind, uri: avatarOf(opts.user), name: nameOf(opts.user),
+                    title: opts.title || "", onDone: function () { },
+                }),
+                confirmText: "Nice",
+                onConfirm: function () { done(); },
+            });
         } catch (e) {
             playing = false;
             toast("Animation failed: " + errText(e));
@@ -537,14 +525,27 @@
         });
     }
 
+    function noteLabel(p, tag) {
+        var l = p && typeof p.label === "string" ? p.label : null;
+        if (!l) return;
+        var k = tag + ":" + l;
+        if (SHEET.labels.indexOf(k) === -1 && SHEET.labels.length < 40) SHEET.labels.push(k);
+    }
+
     // Hooks the design system's TableRow, so it works whichever sheet shows the row
     function patchTableRow() {
         var ds = propsAll("TableRow", "TableRowGroup");
-        if (!ds) return false;
+        if (!ds) { SHEET.table = "design module not found"; return false; }
         var Row = ds.TableRow;
+        try {
+            if (typeof ds.TableRadioRow === "function") {
+                unpatches.push(patcher.after("TableRadioRow", ds, function (args) { try { noteLabel(args && args[0], "radio"); } catch (e) { } }));
+            }
+        } catch (e) { }
         function wrap(args, res) {
             try {
                 var p = args && args[0];
+                noteLabel(p, "row");
                 if (!p || typeof p.label !== "string" || TARGET_LABELS.indexOf(p.label) === -1) return;
                 SHEET.sawTarget = true;
                 var extra = {};
@@ -560,10 +561,10 @@
                 return h(React.Fragment, null, res, h(ds.TableRow, extra));
             } catch (e) { }
         }
-        if (typeof Row === "function") unpatches.push(patcher.after("TableRow", ds, wrap));
-        else if (Row && typeof Row === "object" && typeof Row.type === "function") unpatches.push(patcher.after("type", Row, wrap));
-        else if (Row && typeof Row === "object" && typeof Row.render === "function") unpatches.push(patcher.after("render", Row, wrap));
-        else return false;
+        if (typeof Row === "function") { unpatches.push(patcher.after("TableRow", ds, wrap)); SHEET.table = "hooked (function)"; }
+        else if (Row && typeof Row === "object" && typeof Row.type === "function") { unpatches.push(patcher.after("type", Row, wrap)); SHEET.table = "hooked (memo)"; }
+        else if (Row && typeof Row === "object" && typeof Row.render === "function") { unpatches.push(patcher.after("render", Row, wrap)); SHEET.table = "hooked (ref)"; }
+        else { SHEET.table = "unsupported type: " + typeof Row; return false; }
         SHEET.patched++;
         return true;
     }
@@ -614,6 +615,7 @@
     function Menu() {
         var tick = React.useState(0);
         var scanSt = React.useState(null);
+        var prevSt = React.useState(0);
         function refresh() { tick[1](function (x) { return x + 1; }); }
         var res = listAccounts();
         var sw = findSwitch();
@@ -653,7 +655,9 @@
                     })),
                 on ? h(View, null,
                     h(Segments, { options: ANIMS, value: kind, onChange: function (v) { try { S.anim = v; } catch (e) { } refresh(); } }),
-                    h(Btn, { label: "Preview", kind: "ghost", onPress: function () { playAnimation({ user: currentUser(), title: "Preview", kind: kind, force: true }); } })) : null),
+                    h(Btn, { label: "Preview", kind: "ghost", onPress: function () { prevSt[1](Date.now()); } }),
+                    prevSt[0] ? h(View, { style: { marginTop: 10, height: 300, borderRadius: 12, backgroundColor: C.bg, overflow: "hidden", alignItems: "center", justifyContent: "center" } },
+                        h(AnimView, { key: prevSt[0], kind: kind, uri: avatarOf(currentUser()), name: nameOf(currentUser()), title: "Preview", onDone: function () { } })) : null) : null),
 
             h(Card, null,
                 h(Label, null, "Status"),
@@ -662,6 +666,8 @@
                 h(Row, { ok: !!sw, text: "Switch function: " + (sw ? sw.name : "not found") }),
                 h(Row, { ok: !!findManageOpener(), text: "Manage Accounts screen: " + (findManageOpener() ? "found" : "not found") }),
                 h(Row, { ok: SHEET.hit, text: "Status sheet row: " + sheetState() }),
+                h(Text, { style: { color: C.faint, fontSize: 11, marginLeft: 20, marginBottom: 4 } },
+                    "Table row hook: " + SHEET.table + (SHEET.labels.length ? " | seen: " + SHEET.labels.slice(-8).join(", ") : "")),
                 h(View, { style: { flexDirection: "row", marginTop: 10 } },
                     h(Btn, {
                         label: "Scan modules", kind: "ghost", style: { flex: 1 },
